@@ -381,22 +381,30 @@
 
   function placePageSize() {
     var field = $("pb-per-page");
-    if (!field) return;
+    var bar = $("pb-topbar");
+    if (!field || !bar) return;
     field.style.marginLeft = "0px";
+    var pages = $("pb-top-pages");
+    var next = $("pb-next-top");
+    if (!pages || !next || pages.hidden) return;
+    var barRect = bar.getBoundingClientRect();
+    var fieldRect = field.getBoundingClientRect();
+    var nextRect = next.getBoundingClientRect();
+    // Already on the line under Next. Leave it at the left edge so it stays on screen.
+    if (fieldRect.top > nextRect.top + 4) return;
     var buttons = document.querySelectorAll("#pb-keywords .pb-cameras .pb-kw");
     var pan = null;
     for (var i = 0; i < buttons.length; i++) {
       if (buttons[i].textContent === "Panasonic") pan = buttons[i];
     }
-    if (!pan) return;
-    var natural = field.getBoundingClientRect().left;
-    var minLeft = natural;
-    var pages = $("pb-top-pages");
-    var next = $("pb-next-top");
-    if (pages && next && !pages.hidden) minLeft = next.getBoundingClientRect().right + 28;
-    var want = Math.max(pan.getBoundingClientRect().left, minLeft);
-    var shift = want - natural;
-    if (shift > 1) field.style.marginLeft = Math.round(shift) + "px";
+    var want = nextRect.right + 28;
+    if (pan) want = Math.max(pan.getBoundingClientRect().left, want);
+    var shift = want - fieldRect.left;
+    if (shift <= 1) return;
+    if (fieldRect.right + shift > barRect.right + 1) return;
+    field.style.marginLeft = Math.round(shift) + "px";
+    var after = field.getBoundingClientRect();
+    if (after.right > barRect.right + 1 || after.top > nextRect.top + 4) field.style.marginLeft = "0px";
   }
 
   function applyPageSize() {
