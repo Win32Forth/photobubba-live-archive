@@ -8,7 +8,8 @@
   var EVENTS = [{"id": "texas-mist", "label": "Texas Mist", "patterns": ["texas mist"]}, {"id": "bentwood", "label": "Bentwood", "patterns": ["bentwood"]}, {"id": "rot-rally", "label": "ROT Rally", "patterns": ["rot rally", "republic of texas rally"]}, {"id": "summer-sizzle", "label": "Summer Sizzle", "patterns": ["summer sizzle"]}, {"id": "christian-unity", "label": "Christian Unity", "patterns": ["christian unity"]}, {"id": "bike-night", "label": "Bike Night", "patterns": ["bike night"]}, {"id": "veterans-collective", "label": "Veterans Collective", "patterns": ["veterans collective", "veteran's collective", "veterans’ collective"]}, {"id": "chaplains-moment", "label": "Chaplain’s Moment", "patterns": ["chaplain's moment", "chaplains moment", "chaplain’s moment", "moments with a biker chaplain"]}, {"id": "toy-run", "label": "Toy Run", "patterns": ["toy run"]}, {"id": "freedom-run", "label": "Freedom Run", "patterns": ["freedom run"]}, {"id": "bug-run", "label": "BUG Run", "patterns": ["bug run", "burger university"]}, {"id": "roadhouse", "label": "Roadhouse", "patterns": ["roadhouse"]}, {"id": "family-campout", "label": "UCOA Family Campout", "patterns": ["family campout", "ucoa family campout"]}, {"id": "egg-stravaganza", "label": "Egg-Stravaganza", "patterns": ["egg-stravaganza", "egg stravaganza", "eggstravaganza"]}, {"id": "maxs-ride", "label": "Max’s Ride", "patterns": ["max's ride", "maxs ride", "max’s ride"]}, {"id": "new-life-riders", "label": "New Life Riders", "patterns": ["new life riders", "nlr chapter"]}, {"id": "biker-experience", "label": "The Biker Experience", "patterns": ["biker experience"]}, {"id": "willies-joint", "label": "Willie’s Joint", "patterns": ["willie's joint", "willies joint", "willie’s joint"]}, {"id": "ernies-on-the-lake", "label": "Ernie’s on the Lake", "patterns": ["ernie's on the lake", "ernies on the lake", "ernie’s on the lake"]}, {"id": "bill-millers", "label": "Bill Miller’s BBQ", "patterns": ["bill miller"]}, {"id": "ucoa-meeting", "label": "UCOA Meeting", "patterns": ["ucoa meeting", "monthly ucoa", "ucoa (united clubs"]}];
   var API = "https://public-api.wordpress.com/rest/v1.1/sites/3661809/posts";
   var PAGE_SIZE = 24;
-  var CACHE_KEY = "pbArchivePostsV3";
+  var CACHE_KEY = "pbArchivePostsV4";
+  var INDEX_URL = "posts-index.json";
 
   var style = document.createElement("style");
   style.textContent = CSS + "body{background:#f7f3ec!important;color:#1f1a14!important;}";
@@ -96,17 +97,39 @@
     };
   }
 
-  async function fetchAllPosts(onProgress) {
+  function readCache() {
     try {
-      var cached = sessionStorage.getItem(CACHE_KEY);
-      if (cached) {
-        var parsed = JSON.parse(cached);
-        if (parsed && parsed.posts && parsed.posts.length > 50 && Date.now() - parsed.at < 86400000) {
-          return parsed.posts;
-        }
-      }
-    } catch (e) {}
+      var raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.posts || parsed.posts.length < 50) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
 
+  function writeCache(pack) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(pack));
+    } catch (e) {}
+  }
+
+  function showPosts(posts) {
+    state.posts = posts;
+    fillMeta(posts);
+    applyFilters();
+  }
+
+  async function fetchSnapshot() {
+    var res = await fetch(INDEX_URL);
+    if (!res.ok) throw new Error("index HTTP " + res.status);
+    var data = await res.json();
+    if (!data || !data.posts || data.posts.length < 50) throw new Error("index empty");
+    return data;
+  }
+
+  async function fetchAllFromApi(onProgress) {
     var posts = [];
     var page = 1;
     var found = null;
@@ -124,10 +147,24 @@
       if (posts.length >= found || page > 40) break;
       page += 1;
     }
-    try {
-      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), posts: posts }));
-    } catch (e) {}
-    return posts;
+    return {
+      at: Date.now(),
+      checkedAt: Date.now(),
+      found: found || posts.length,
+      newestId: posts.length ? posts[0].id : null,
+      posts: posts
+    };
+  }
+
+  async function wordpressChanged(pack) {
+    var url = API + "?number=1&page=1&status=publish&order_by=date&order=DESC&fields=ID";
+    var res = await fetch(url);
+    if (!res.ok) return false;
+    var data = await res.json();
+    var newest = data.posts && data.posts[0];
+    var newestId = newest ? newest.ID : null;
+    var found = data.found || 0;
+    return !(pack && pack.found === found && pack.newestId === newestId);
   }
 
   function fillMeta(posts) {
@@ -265,18 +302,43 @@
   });
 
   readUrlSeed();
-  $("pb-status").textContent = "Loading archive…";
-  fetchAllPosts(function (n, total) {
-    $("pb-status").textContent = "Loading archive… " + n + (total ? " / " + total : "");
-  })
-    .then(function (posts) {
-      state.posts = posts;
-      fillMeta(posts);
-      applyFilters();
-    })
-    .catch(function (err) {
-      $("pb-status").textContent = "Could not load archive: " + (err && err.message ? err.message : err);
-      $("pb-results").innerHTML =
-        '<div class="pb-empty">Could not load posts from PhotoBubba. Check your connection and refresh.</div>';
-    });
+
+  (async function () {
+    var pack = readCache();
+    if (pack) {
+      showPosts(pack.posts);
+    } else {
+      $("pb-status").textContent = "Loading archive…";
+      try {
+        pack = await fetchSnapshot();
+        writeCache(pack);
+        showPosts(pack.posts);
+      } catch (snapErr) {
+        try {
+          pack = await fetchAllFromApi(function (n, total) {
+            $("pb-status").textContent = "Loading archive… " + n + (total ? " / " + total : "");
+          });
+          writeCache(pack);
+          showPosts(pack.posts);
+        } catch (err) {
+          $("pb-status").textContent = "Could not load archive: " + (err && err.message ? err.message : err);
+          $("pb-results").innerHTML =
+            '<div class="pb-empty">Could not load posts from PhotoBubba. Check your connection and refresh.</div>';
+          return;
+        }
+      }
+    }
+
+    try {
+      if (!(await wordpressChanged(pack))) {
+        pack.checkedAt = Date.now();
+        writeCache(pack);
+        return;
+      }
+      var fresh = await fetchAllFromApi(null);
+      if (!fresh || !fresh.posts || fresh.posts.length < 50) return;
+      writeCache(fresh);
+      if (fresh.found !== pack.found || fresh.newestId !== pack.newestId) showPosts(fresh.posts);
+    } catch (e) {}
+  })();
 })();
