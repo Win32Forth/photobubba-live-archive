@@ -236,7 +236,16 @@
     if (!box) return;
     var html = '<button type="button" class="pb-kw" data-kw="">All</button>';
     var kws = state.keywords || [];
-    for (var i = 0; i < kws.length; i++) {
+    var order = [];
+    for (var i = 0; i < kws.length; i++) order.push(i);
+    order.sort(function (a, b) {
+      return String(kws[a].label).localeCompare(String(kws[b].label), undefined, {
+        sensitivity: "base",
+        numeric: true
+      });
+    });
+    for (var n = 0; n < order.length; n++) {
+      var i = order[n];
       html += '<button type="button" class="pb-kw" data-kw="' + i + '">' + esc(kws[i].label) + "</button>";
     }
     box.innerHTML = html;
